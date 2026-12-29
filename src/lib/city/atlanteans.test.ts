@@ -36,6 +36,16 @@ test('nobody takes more than 2,400 triangles close up, and most take fewer than 
 	);
 });
 
+test('every point faces somewhere: one that does not is an invalid pixel, which the night glow spreads over the page', () => {
+	for (const look of [...FIRST_CAST, ...crowd]) {
+		const { normals } = makeFigure(look);
+		for (let i = 0; i < normals.length; i += 3) {
+			const long = Math.hypot(normals[i], normals[i + 1], normals[i + 2]);
+			assert.ok(Math.abs(long - 1) < 0.01, `point ${i / 3}: ${long}`);
+		}
+	}
+});
+
 test('a layer is left out only when its paint is all see-through', () => {
 	for (const look of [...FIRST_CAST, ...crowd]) {
 		const paint = paintLook(look);

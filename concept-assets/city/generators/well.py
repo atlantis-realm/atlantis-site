@@ -1,7 +1,7 @@
 """The tide garden: the plaza round the well at the seaward end of the avenue, modelled with building_kit.
 
 World coordinates, like avenue.py; front_buildings.py writes the file and oneoff/link_well.py puts it in the scene. Rain from the
-avenue gathers in two brim-full pools level with the street, reeds and mangroves clean it, and it runs over the lip and down the
+avenue gathers in two brim-full pools level with the street, reeds and planted islands clean it, and it runs over the lip and down the
 tiled shaft, home to the sea the city floats on. The middle stays open: the camera starts there, looking down at the lettering.
 
 People cross on stepping stones on both sides, sit on the pools' edges and the benches, and walk round it with 3 m to spare.
@@ -14,7 +14,6 @@ import math
 
 from mathutils import Vector
 
-import vegetation
 from building_kit import lerp, Z
 
 PI = math.pi
@@ -33,6 +32,9 @@ BENCH = ((34, 64),)                      # bearings of the benches, both sides: 
 BENCH_R0, BENCH_R1 = 10.66, 11.75
 DRUM = ((LIP_R, COLLAR_H), (4.9, -3.35), (6.7, -4.1), (9.4, -5.7), (11.7, -8.3), (12.8, -11.4), (13.1, SEA_H - 0.3))
 DECK_X, DECK_Y = 11.82, 19.75            # half the deck's size
+DOME_R, DOME_EDGE, DOME_TOP = LIP_R + 0.24, 0.1, 0.52      # the brass dome over the opening: its edge's radius and height, and its middle's
+DOME_RINGS = (2.25, 0.95, 0.42)          # the rings its rods end on
+GAP_W, GAP_FAR = 0.62, 1.8               # its gap on the camera's side: half its width, and how near the axis it comes
 SPECIAL = ("tiles", "water", "falls", "glow")
 SEG = 96
 
@@ -174,57 +176,64 @@ def stones(b):
     return spots
 
 
-def rail(b):
-    """Brass round the opening: thin rods with one wave running through them, under a round handrail."""
+def dome_h(r):
+    """The dome's height over the street, r out from the axis: upright at its edge, knee high in the middle."""
+    return DOME_EDGE + (DOME_TOP - DOME_EDGE) * math.sqrt(max(0.0, 1 - (r / DOME_R) ** 2))
+
+
+def in_gap(x, y):
+    """Whether a point (from the axis; -y is the camera's side) is in the dome's gap: an arch lying on it, its foot on the edge."""
+    straight = GAP_FAR + GAP_W
+    k = max(0.0, straight + y) / GAP_W
+    return y < 0 and (abs(x) / GAP_W) ** 2.6 + k ** 2.6 < 1
+
+
+def dome(b):
+    """A low brass dome over the opening: the thin rods and the wave of a railing, laid over it. The gap towards the camera is
+    the size of a person: the home page dives in there (HomeScene.ts)."""
     b.part("rail")
-    r, h, n = LIP_R + 0.24, 0.9, 128                                    # a rod every 21 cm, closed further by the waves
-    for k in range(n):
-        a = 360 * (k + 8) / n                                          # no post stands on the avenue's axis
-        foot, top = at(r, a, 0.12), at(r, a, h)
-        if k % 16 == 0:
-            b.tube("Brass", [at(r, a, INNER_H - 0.05), top], 0.028, 6, caps=False)
-            b.lathe("Brass", tuple(at(r, a, INNER_H - 0.05)), [(0.09, 0.03), (0.07, 0.1), (0.03, 0.12)], 8)
-        else:
-            b.tube("Brass", [foot, top], 0.007, 3, caps=False)
-    for f, t in ((0, 0.013), (PI, 0.0065)):                             # the avenue's current, and a finer one crossing it
-        pts = [at(r + 0.012 * (1 if f else -1), 360 * k / 192, 0.52 + 0.17 * math.sin(2 * PI * k / 12 + f)) for k in range(193)]
-        b.tube("Brass", pts, t, 3, caps=False)
-    for q, rad, sides, seg in ((h, 0.034, 8, 192), (0.12, 0.016, 4, 96)):
-        spin(b, "Brass", [(r + rad * math.cos(2 * PI * k / sides), q + rad * math.sin(2 * PI * k / sides)) for k in range(sides, -1, -1)][::-1], seg=seg)
+    on = lambda r, a, up=0.0: at(r, a, dome_h(r) + up)
+    free = lambda p: not in_gap(p.x - CENTRE[0], p.y - CENTRE[1])
 
+    def bar(pts, rad, sides=3):
+        """A bar along pts, cut where it meets the gap."""
+        run = []
+        for p, q in zip(pts, pts[1:] + [None]):
+            if free(p): run.append(p)
+            if q is not None and free(p) != free(q):
+                u, v = (p, q) if free(p) else (q, p)                    # u outside the gap, v in it
+                for _ in range(12):
+                    m = (u + v) / 2
+                    u, v = (m, v) if free(m) else (u, m)
+                run.append(u)
+            if len(run) > 1 and (q is None or free(p) and not free(q)): b.tube("Brass", run, rad, sides, caps=False)
+            if q is None or not free(q): run = []
 
-def plant(b, p, made, s=1.0, turn=0.0, mats=("TimberDk", "LeafC", "BlossomP")):
-    """Set a vegetation.Plant down at p."""
-    c, n = math.cos(turn) * s, math.sin(turn) * s
-    for part, m in zip(("trunk", "leaf", "extra"), mats):
-        v, f = made.parts[part]
-        q = [Vector((p.x + x.x * c - x.y * n, p.y + x.x * n + x.y * c, p.z + x.z * s)) for x in v]
-        mid = sum(q, Vector()) / max(len(q), 1)
-        for k, i in enumerate(f):
-            pts = [q[j] for j in i]
-            leaf = m if part != "leaf" else ("LeafC", "LeafC", "LeafA", "LeafC", "LeafB")[(i[0] // 4) % 5]
-            nrm = (pts[1] - pts[0]).cross(pts[2] - pts[0])
-            b.poly(leaf, pts, nrm if nrm.length > 1e-9 else sum(pts, Vector()) / len(pts) - mid)
-
-
-def mangrove(seed):
-    """A small old mangrove: stilt roots in the water, a leaning forked trunk, a flat, layered crown."""
-    p = vegetation.Plant(seed)
-    r = p.r
-    knee = Vector((0.05, 0.0, 0.95))
-    for k in range(8):
-        a = 2 * PI * k / 8 + r.uniform(-0.2, 0.2)
-        d, far = Vector((math.cos(a), math.sin(a), 0)), r.uniform(0.5, 0.78)
-        up = knee + Z * r.uniform(-0.25, 0.15)
-        p.limb([d * far - Z * 0.4, d * far * 0.94 + Z * 0.12, d * far * 0.55 + Z * (up.z * 0.72), up + d * 0.03], 0.034, 0.055, 5)
-    p.limb([knee - Z * 0.2, knee + Vector((0.08, 0.05, 0.45)), knee + Vector((-0.04, 0.08, 1.0)), knee + Vector((0.05, 0.02, 1.4))], 0.13, 0.085, 7)
-    lobes = []
-    for k, (a, d, z, s) in enumerate(((0.2, 0.95, 2.5, 0.56), (1.5, 0.85, 2.75, 0.5), (2.8, 1.05, 2.45, 0.58), (4.0, 0.8, 2.85, 0.5), (5.2, 0.98, 2.6, 0.54), (0.9, 0.35, 3.15, 0.56), (3.6, 0.3, 3.05, 0.52))):
-        c = Vector((math.cos(a) * d, math.sin(a) * d, z))
-        lobes.append((c, s, 0.58))
-        p.limb([knee + Vector((0.0, 0.05, 0.9)), Vector((c.x * 0.5, c.y * 0.5, lerp(2.0, z, 0.45))), c - Z * 0.1], 0.06, 0.022, 4)
-    p.crown("leaf", lobes, 260, 0.2, upright=0.35)
-    return p
+    for k in range(80):                                                 # fewer of them further in, so the mesh stays open
+        a = 360 * (k + 0.5) / 80                                        # none on the avenue's axis
+        rib = k % 5 == 2
+        r1 = DOME_RINGS[2] if rib else DOME_RINGS[1] if k % 5 in (0, 4) else DOME_RINGS[0]
+        n = 9 if rib else 6
+        bar([on(DOME_R + (r1 - DOME_R) * (j / n) ** 1.7, a) for j in range(n + 1)], 0.014 if rib else 0.007, 4 if rib else 3)
+        if rib:
+            b.tube("Brass", [at(DOME_R, a, INNER_H - 0.05), at(DOME_R, a, DOME_EDGE)], 0.028, 6, caps=False)
+            b.lathe("Brass", tuple(at(DOME_R, a, INNER_H - 0.05)), [(0.09, 0.03), (0.07, 0.1), (0.03, 0.12)], 8)
+    for r, rad in zip(DOME_RINGS, (0.009, 0.009, 0.02)): bar([on(r, 360 * k / 64) for k in range(65)], rad)
+    for mid, amp, waves, rads in ((3.36, 0.46, 12, (0.02, 0.01)), (1.5, 0.3, 8, (0.014,))):       # the avenue's current, and a finer one crossing it
+        for f, rad in zip((0, PI), rads):
+            n = waves * 18
+            bar([on(mid + amp * math.sin(2 * PI * k / 18 + f), 360 * k / n, 0.012) for k in range(n + 1)], rad)
+    spin(b, "Brass", [(DOME_R + 0.034 * math.cos(2 * PI * k / 6), DOME_EDGE + 0.034 * math.sin(2 * PI * k / 6)) for k in range(7)], seg=88)
+    # the arch round the gap, as thick as the edge it stands on
+    arch = []
+    for k in range(29):
+        t = PI * k / 28
+        x, y = GAP_W * abs(math.cos(t)) ** (2 / 2.6) * (1 if t < PI / 2 else -1), -(GAP_FAR + GAP_W) + GAP_W * math.sin(t) ** (2 / 2.6)
+        arch.append((x, y))
+    foot = math.sqrt(DOME_R ** 2 - GAP_W ** 2)
+    side = [lerp(foot, GAP_FAR + GAP_W, (k / 6) ** 1.6) for k in range(6)]
+    arch = [(GAP_W, -y) for y in side] + arch + [(-GAP_W, -y) for y in reversed(side)]
+    b.tube("Brass", [Vector((CENTRE[0] + x, CENTRE[1] + y, DECK + dome_h(math.hypot(x, y)))) for x, y in arch], 0.03, 6, caps=False)
 
 
 def blades(b, p, n, h, spread, m=("LeafA", "LeafB"), width=0.05, bend=0.35):
@@ -269,7 +278,7 @@ def shrub(b, p, s, bloom=None, leaves=26):
             flower(b, p + Vector((math.cos(a) * s * k2, math.sin(a) * s * k2, s * (1.12 - 0.55 * k2 * k2))), bloom, s * r.uniform(0.3, 0.4))
 
 
-def island(b, brg, w, big=False):
+def island(b, brg, w):
     """A mound of soil inside a ring of rounded stones, planted to the edge."""
     r = b.rnd
     c = at(6.62, brg)
@@ -282,9 +291,8 @@ def island(b, brg, w, big=False):
     b.poly("Turf", [edge(k, 14, 0.55, 0.16) for k in range(14)], Z)
     n = max(9, int(w * 13))
     for k in range(n): b.blob(("StoneLt", "Stone", "StoneDk")[r.randrange(3)], edge(k + r.uniform(-0.2, 0.2), n, 1.03, -0.06), r.uniform(0.13, 0.19), squash=0.75, jit=0.16)
-    if big:
-        plant(b, c + Z * 0.05, mangrove(int(abs(brg)) + (brg > 0)), 1.0, r.uniform(0, 6))
-        for k, (x, y, z) in enumerate(((0.75, -0.35, 2.3), (-0.7, -0.45, 2.2), (0.1, 0.8, 2.35), (0.15, -0.95, 2.45))): b.lantern(c + Vector((x, y, z + 0.1)), 0.42, cap="Brass")
+    if w > 0.9:                                                         # low, so the houses behind stay in view
+        for t in (-0.42, 0.4): shrub(b, c + u * t * w + Z * 0.08, 0.34, ("BlossomP", "BlossomW")[t > 0])
     for k in range(int(w * 7)):                                         # low cover, then tall leaves, then bloom above them
         t = r.uniform(-0.85, 0.85)
         b.blob(b.leaves(), c + u * t * w + v * r.uniform(-0.3, 0.3) + Z * 0.14, r.uniform(0.13, 0.21), squash=0.7, jit=0.3)
@@ -298,14 +306,14 @@ def island(b, brg, w, big=False):
             flower(b, top, m, r.uniform(0.1, 0.14))
 
 
-ISLANDS = ((78, 0.95, True), (52, 0.62, False), (112, 0.7, False), (-74, 1.0, True), (-108, 0.85, False))
+ISLANDS = ((78, 0.95), (52, 0.62), (112, 0.7), (-74, 1.0), (-108, 0.85))      # bearing, half width
 
 LAMPS = ((24, 6.75), (33, 6.35), (90, 6.3), (143, 6.45), (152, 6.85), (-20, 6.4), (-32, 6.8), (-62, 6.35), (-118, 6.35), (-146, 6.8), (-153, 6.4))     # bearing, metres out
 
 
 def garden(b, clear):
     r = b.rnd
-    for brg, w, big in ISLANDS: island(b, brg, w, big)
+    for brg, w in ISLANDS: island(b, brg, w)
     b.part("reeds")
     for s in (1, -1):
         for a0, a1, n in ((59, 66, 6), (90, 104, 11), (120, 136, 10)) if s > 0 else ((44, 60, 11), (88, 96, 6)):
@@ -340,7 +348,7 @@ def garden(b, clear):
         if any((p.x - x) ** 2 + (p.y - y) ** 2 < (0.95 + size) ** 2 for x, y in clear): continue
         if any((p - q).length < size + t + 0.02 for q, t in spots) or any((p - at(o, g)).length < size + 0.45 for g, o in LAMPS): continue
         brg = (a + 180) % 360 - 180
-        if outer and any(abs(brg - i) < math.degrees(w / 6.6) + 2 for i, w, _ in ISLANDS): continue
+        if outer and any(abs(brg - i) < math.degrees(w / 6.6) + 2 for i, w in ISLANDS): continue
         spots.append((p, size))
         h = (OUTER_H if outer else INNER_H) + 0.012
         a0 = r.uniform(0, 6)
@@ -440,7 +448,7 @@ def tide_garden(b):
     shaft(b)
     pools(b)
     garden(b, stones(b))
-    rail(b)
+    dome(b)
     benches(b)
     light(b)
     falls(b)

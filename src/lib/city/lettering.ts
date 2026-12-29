@@ -16,7 +16,12 @@ const SEAM_M = 0.024;
 /** The gold's glow at full night: a deep gold, kept short of white by the tone mapping. */
 const SEAM_GLOW = 1.35;
 
-export type Lettering = { setNight(night: number): void; setTime(t: number): void };
+export type Lettering = {
+	setNight(night: number): void;
+	setTime(t: number): void;
+	/** The letters have been moved: `moved` takes them from where the export put them to where they are now. */
+	setMoved(moved: THREE.Matrix4): void;
+};
 
 /** Noise and cracks for mended marble, shared with the tide garden's lip (tideGarden.ts). */
 export const KINTSUGI_GLSL = /* glsl */ `
@@ -56,6 +61,7 @@ float textCrack( vec2 p ) {
 
 const PARS = /* glsl */ `
 varying vec3 vTextPos;
+uniform mat4 textHome;
 uniform float textNight;
 uniform float textTime;
 ${KINTSUGI_GLSL}`;
@@ -97,12 +103,12 @@ const GLOW_MAIN = /* glsl */ `
 #include <emissivemap_fragment>
 if ( textNight < 1.0 ) {
 	// By day the low sun misses the bottom of the shaft; light off the plaza's marble finds the letters instead.
-	vec3 n = inverseTransformDirection( normal, viewMatrix );
+	vec3 n = mat3( textHome ) * inverseTransformDirection( normal, viewMatrix );
 	float sky = 0.25 + 0.75 * max( dot( n, normalize( vec3( 0.45, 0.8, 0.4 ) ) ), 0.0 );
 	totalEmissiveRadiance += diffuseColor.rgb * vec3( 1.0, 0.92, 0.78 ) * ( 0.95 * sky * ( 1.0 - textNight ) );
 }
 if ( textNight > 0.0 ) {
-	vec3 n = inverseTransformDirection( normal, viewMatrix );
+	vec3 n = mat3( textHome ) * inverseTransformDirection( normal, viewMatrix );
 	float lamp = max( dot( n, normalize( vec3( - 0.45, 0.8, 0.5 ) ) ), 0.0 );
 	float pool = max( dot( n, normalize( vec3( 0.7, - 0.15, 0.7 ) ) ), 0.0 );
 	vec3 lit = vec3( 1.0, 0.76, 0.5 ) * 0.78 * lamp + vec3( 0.1, 0.5, 0.62 ) * 0.55 * pool;
@@ -114,7 +120,12 @@ if ( textNight > 0.0 ) {
 
 /** Turn the lettering under `root` into kintsugi marble; null when the export has none. Call before the street light. */
 export function createLettering(root: THREE.Object3D): Lettering | null {
-	const uniforms = { textNight: { value: 0 }, textTime: { value: 0 } };
+	const uniforms = {
+		textNight: { value: 0 },
+		textTime: { value: 0 },
+		/** Back to where the export put them: the marble and its light are drawn as if they still lay there. */
+		textHome: { value: new THREE.Matrix4() }
+	};
 	let found = false;
 	root.traverse((obj) => {
 		const m = (obj as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
@@ -123,10 +134,10 @@ export function createLettering(root: THREE.Object3D): Lettering | null {
 		m.onBeforeCompile = (shader) => {
 			Object.assign(shader.uniforms, uniforms);
 			shader.vertexShader =
-				'varying vec3 vTextPos;\n' +
+				'varying vec3 vTextPos;\nuniform mat4 textHome;\n' +
 				shader.vertexShader.replace(
 					'#include <project_vertex>',
-					'#include <project_vertex>\nvTextPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;'
+					'#include <project_vertex>\nvTextPos = ( textHome * modelMatrix * vec4( transformed, 1.0 ) ).xyz;'
 				);
 			shader.fragmentShader =
 				PARS +
@@ -153,6 +164,9 @@ export function createLettering(root: THREE.Object3D): Lettering | null {
 		},
 		setTime(t) {
 			uniforms.textTime.value = t;
+		},
+		setMoved(moved) {
+			uniforms.textHome.value.copy(moved).invert();
 		}
 	};
 }

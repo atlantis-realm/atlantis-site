@@ -26,7 +26,7 @@ assert used <= {*fb.COLORS, *fb.SHARED}, used - {*fb.COLORS}
 for name, p in b.parts.items():
     for x, y, z in p["v"]:
         assert all(map(math.isfinite, (x, y, z))), name
-        if WORDS_Z < z < CAMERA[2] - 0.5:         # nothing in front of the words as the first camera sees them
+        if name != "rail" and WORDS_Z < z < CAMERA[2] - 0.5:         # only the dome's thin bars in front of the words as /city's first camera sees them
             k = (CAMERA[2] - WORDS_Z) / (CAMERA[2] - z)
             u, v = CAMERA[0] + (x - CAMERA[0]) * k, CAMERA[1] + (y - CAMERA[1]) * k
             assert not (abs(u) < WORDS_X and WORDS_Y[0] < v < WORDS_Y[1]), f"{name} hides the words at {x:.2f}, {y:.2f}, {z:.2f}"
@@ -36,4 +36,9 @@ for name, p in b.parts.items():
 
 assert well.BENCH_R0 - well.RIM_R >= WALK - 1e-6, "less than 3 m between the pools and the benches"
 assert max(well.INNER_H, well.OUTER_H) < -TALK_TOL, "people could be stood on the water"
+# the dome: knee high, and nothing of it in its gap, where the home page dives in
+for x, y, z in b.parts["rail"]["v"]:
+    assert z < well.DECK + 0.6, f"the dome is {z - well.DECK:.2f} m high"
+    x, y = x - well.CENTRE[0], y - well.CENTRE[1]
+    assert not (abs(x) < 0.5 and -4.2 < y < -2.2 and z > well.DECK), f"the dome's gap is blocked at {x:.2f}, {y:.2f}"
 print("test_well: OK", sum(tris.values()), "triangles")

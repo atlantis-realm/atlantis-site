@@ -21,6 +21,8 @@ XI, XO, XC = 17.7, 21.7, 19.7            # inner (avenue) edge, outer edge, colu
 DECK = 0.5                               # thickness over the old underside: the walking surface is there
 CLOSE = -1160.0                          # nearer than this: the joints' brass, the planters' brackets and vines leaf by leaf
 NEAR = -1108.0                           # nearer than this: every slat, rail and leaf
+TROUGH, TROUGH_LONG = 0.18, 0.2          # a planter's start and length, in bays: centred on the column (0.28), whose arms fill the view there anyway
+HEDGE, VINES = 0.62, 3                   # how tall its leaves are (1: well over the handrail), and how many vines hang from it
 LIFT_GAP = (-1155.3, -1152.0)            # the outer rail opens at the lifts
 # Half the hull from its avenue edge to the middle: (metres in from the edge, metres over the old underside)
 HULL = ((-0.12, 0.42), (-0.16, 0.16), (0.12, -0.1), (0.7, -0.3), (1.35, -0.41), (2.0, -0.45))
@@ -145,27 +147,26 @@ def rails(b, sg):
         for a, c in cut:
             for h, m, w in ((1.08, "TimberLt", 0.09), (0.55, "Brass", 0.03))[:2 if y0 < NEAR else 1]: b.beam(m, P(XO - 0.08, a, h), P(XO - 0.08, c, h), w)
     b.part("troughs")
-    for i in range(round((Y1 - Y0) / BAY)):                             # hung on the rail between columns, two to a bay
-        for s0 in (0.12, 0.6):
-            y0 = Y0 + (i + s0) * BAY; y1 = y0 + 0.27 * BAY
-            q = [(XI - 0.13, 0.42), (XI - 0.55, 0.52), (XI - 0.6, 0.86), (XI - 0.17, 0.86)]
-            v = [P(x, y, z) for y in (y0, y1) for x, z in q]
-            b.convex("Coral" if (i + (s0 > 0.5)) % 3 == 0 else "Turq" if (i + (s0 > 0.5)) % 3 == 1 else "Cream", v, [(0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (0, 1, 2, 3), (4, 5, 6, 7)])
-            bloom = ("BlossomP", "BlossomY", "BlossomL", "BlossomW")[(i * 2 + (s0 > 0.5)) % 4]
-            near = y0 < NEAR
-            hedge(b, lambda x, y, z: P(XI - 0.37 + x, y, 0.84 + z), y0 - 0.1, y1 + 0.1, 11 if near else 4)
-            for k in range(6 if near else 2):
-                b.blob(bloom, P(XI - 0.45 + r.uniform(-0.25 if near else -0.1, 0.1), lerp(y0 + 0.4, y1 - 0.4, (k + r.uniform(0.2, 0.8)) / (6 if near else 2)), 0.84 + r.uniform(0.36, 0.5)),
-                       r.uniform(0.17, 0.26) * (1 if near else 2.0), squash=0.8, jit=0.2)
-            if not near: continue
-            b.beam("White", P(XI - 0.6, y0 - 0.05, 0.85), P(XI - 0.6, y1 + 0.05, 0.85), 0.09)       # the rim
-            for k in range(6 if y0 < CLOSE else 4):
-                vine(b, P(XI - 0.63, lerp(y0 + 0.3, y1 - 0.3, (k + r.uniform(0.2, 0.8)) / (6 if y0 < CLOSE else 4)), 0.95), r.choice((0.5, 0.8, 1.1, 1.5, 2.0)) * r.uniform(0.9, 1.1), Vector((-sg, 0, 0)))
-            if y0 < CLOSE:
-                for t in (0.16, 0.84):                                  # brackets to the rail
-                    y = lerp(y0, y1, t)
-                    b.beam("Brass", P(XI - 0.1, y, 0.2), P(XI - 0.5, y, 0.44), 0.05)
-                    b.beam("Brass", P(XI - 0.58, y, 0.5), P(XI - 0.63, y, 0.82), 0.06, 0.03)
+    for i in range(round((Y1 - Y0) / BAY)):                             # one to a bay, over its column: the rail between is open, so the houses show
+        y0 = Y0 + (i + TROUGH) * BAY; y1 = y0 + TROUGH_LONG * BAY
+        q = [(XI - 0.13, 0.42), (XI - 0.55, 0.52), (XI - 0.6, 0.86), (XI - 0.17, 0.86)]
+        v = [P(x, y, z) for y in (y0, y1) for x, z in q]
+        b.convex(("Coral", "Turq", "Cream")[i % 3], v, [(0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (0, 1, 2, 3), (4, 5, 6, 7)])
+        bloom = ("BlossomP", "BlossomY", "BlossomL", "BlossomW")[i % 4]
+        near = y0 < NEAR
+        hedge(b, lambda x, y, z: P(XI - 0.37 + x, y, 0.84 + z * HEDGE), y0 - 0.1, y1 + 0.1, 11 if near else 4)
+        for k in range(6 if near else 2):
+            b.blob(bloom, P(XI - 0.45 + r.uniform(-0.25 if near else -0.1, 0.1), lerp(y0 + 0.4, y1 - 0.4, (k + r.uniform(0.2, 0.8)) / (6 if near else 2)), 0.84 + r.uniform(0.36, 0.5) * HEDGE),
+                   r.uniform(0.17, 0.26) * (0.8 if near else 1.5), squash=0.8, jit=0.2)
+        if not near: continue
+        b.beam("White", P(XI - 0.6, y0 - 0.05, 0.85), P(XI - 0.6, y1 + 0.05, 0.85), 0.09)       # the rim
+        for k in range(VINES):
+            vine(b, P(XI - 0.63, lerp(y0 + 0.3, y1 - 0.3, (k + r.uniform(0.2, 0.8)) / VINES), 0.95), r.choice((0.35, 0.5, 0.7, 0.9)) * r.uniform(0.9, 1.1), Vector((-sg, 0, 0)))
+        if y0 < CLOSE:
+            for t in (0.16, 0.84):                                  # brackets to the rail
+                y = lerp(y0, y1, t)
+                b.beam("Brass", P(XI - 0.1, y, 0.2), P(XI - 0.5, y, 0.44), 0.05)
+                b.beam("Brass", P(XI - 0.58, y, 0.5), P(XI - 0.63, y, 0.82), 0.06, 0.03)
 
 
 def hedge(b, at, y0, y1, n):

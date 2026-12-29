@@ -264,12 +264,12 @@ test("idle_spots keep clear of the camera, the walk paths and each other, at str
 });
 
 test("lean spots face the right way (headings not flipped)", { skip: SKIP }, async () => {
-  // Heading h faces (sin h, 0, cos h). Whoever leans on the well's outer railing has the well (x = 0) in front of
-  // them; along the avenue most have the pavement and its walk paths in front, their backs to a facade or a stall.
+  // Heading h faces (sin h, 0, cos h). Whoever leans on something by the well has the well (x = 0) in front of
+  // them (nobody has to: the dome over it is knee high); along the avenue most have the pavement and its walk paths in front, their backs to a facade or a stall.
   const { props } = await load();
   const leans = props.idle_spots.filter((s) => s.pose === "lean");
   const well = leans.filter((s) => s.area === "well"), avenue = leans.filter((s) => s.area !== "well");
-  assert.ok(well.length && avenue.length, `${well.length} at the well, ${avenue.length} on the avenue`);
+  assert.ok(avenue.length, "nobody leans on the avenue");
   for (const { pos: [x, , z], heading } of well) assert.ok(-x * Math.sin(heading) > 0, `back to the well at ${x}, ${z}`);
   const ahead = avenue.filter(({ pos: [x, , z], heading }) => {
     const [nx, , nz] = props.walk_paths.flat().reduce((a, p) => (Math.hypot(p[0] - x, p[2] - z) < Math.hypot(a[0] - x, a[2] - z) ? p : a));

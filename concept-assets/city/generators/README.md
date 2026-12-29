@@ -131,7 +131,8 @@ last wrote them; `--force` overwrites those edits. So work on a building either 
 
 - Nothing may reach past y = -10.45 between 8.4 and 11 m up: the skywalk passes there (`test/test_building_kit.py`).
 - Colours are free, but each new roughness/metallic pair costs draw calls: keep to `ROUGH`, `SATIN`, `METAL`, `GLASS`.
-- The export drops faces no hero camera sees, so back walls cost nothing on the page.
+- The export drops faces that neither `/city`'s camera nor the home page's sees, so back walls cost nothing on the page. If the
+  home page's path changes (`HomeScene.ts`), change `home_samples()` in `export_hero.py` too.
 - The page's shadow pass skips triangles smaller than a shadow-map texel (`SHADOW_MIN_AREA`, about 0.02 m2).
 
 `oneoff/split_buildings.py` did the split (v06 → v07, positions unchanged) and can move more buildings out: pass their
@@ -157,6 +158,7 @@ and `test/test_building_kit.py` the kit and the 13 designs (run both in Blender,
   change the building's outline, change the shell too.
 - **`vegetation.py`** models the street plants (trunk, leaf and flower or fruit meshes). Trees more than `TREE_CARD_DIST`
   (100 m) away become flat cards with a picture of their species, all in one mesh (`HERO_TreeCards`).
+  `TREES_OUT` in `export_hero.py` leaves single trees out of the page without touching the scene file.
 - **Lettering**: "Welcome to Atlantis" is set in Cinzel Decorative (`../fonts/`, SIL Open Font License, converted from the
   site's `@fontsource/cinzel-decorative`), as wide as before because the page fits the camera to its width. Its marble and
   gold are drawn by the page (`src/lib/city/lettering.ts`).
@@ -875,8 +877,8 @@ the clock goes back the drones start afresh from their seeds, so the same steps 
 
 ## The tide garden (v11)
 
-The plaza round the well, `WELL_garden`: brim-full pools level with the street, stepping stones on both sides, mangroves,
-reeds and benches round an opening whose tiled shaft runs down to the sea.
+The plaza round the well, `WELL_garden`: brim-full pools level with the street, stepping stones on both sides, planted
+islands, reeds and benches round an opening whose tiled shaft runs down to the sea.
 
 - **`well.py`** models it (`front_buildings.py -- WELL_garden` writes the file). Its sizes in capitals are repeated in
   `src/lib/city/tideGarden.ts`; `tideGarden.test.ts` fails if they part.
@@ -884,6 +886,8 @@ reeds and benches round an opening whose tiled shaft runs down to the sea.
   draws the mosaic, the paving, the mended marble and the stones on it from the distance to the well's axis.
 - **`oneoff/link_well.py`** makes v11 from v10: links the file, hides the old rings, gallery, collar and deck
   (`KIT_Walkway_*`) and takes the shaft's square out of the old canal ledges, which ran through it.
+- A low brass dome (`dome()`: 0.52 m high, `DOME_*`) lies over the opening. Its gap (`GAP_*`, the size of a
+  person, towards the camera) is where the home page's dive goes through. Nobody leans on it: it is knee high.
 - Water levels lie further below the street than `TALK_TOL`, so no talk circle or parcel lands on a pool. The raised rim
   and the benches have seats at sitting height, so `idle_spots` finds them: 17 of v11's 33 seats are here (67 spots in all).
 - `test/test_well.py` checks the triangle budget (42,000), that nothing stands in front of the words through the opening

@@ -144,7 +144,7 @@ const BLOOM_MOBILE_SCALE = 0.5;
 /** Samples a pixel for smooth edges, before the lighter mode; the phone tried held 60 frames a second at 4. */
 const SMOOTHING = 4;
 const SMOOTHING_MOBILE = 2;
-/** The avenue takes about this many times as long to draw as the opening, which is what gets timed. */
+/** The avenue takes about this many times as long to draw as the opening, which is what gets timed (a rig shows the avenue itself). */
 const AVENUE_COST = 1.3;
 /** A package that arrives after the opening fades in over this long (ms). */
 const ARRIVAL_FADE_MS = 700;
@@ -317,6 +317,11 @@ export class CityHeroScene {
 		this.start();
 	}
 
+	/** Tell the lettering's marble that a rig has moved the letters (lettering.ts). */
+	moveLettering(moved: THREE.Matrix4): void {
+		this.lettering?.setMoved(moved);
+	}
+
 	/** The quality level in use: 0 is full, see QUALITY_LEVELS. */
 	get quality(): number {
 		return this.meter.level;
@@ -349,7 +354,7 @@ export class CityHeroScene {
 		if (this.opts.quality !== undefined || this.destroyed || this.paused) return;
 		const last = QUALITY_LEVELS.length - 1;
 		while (this.meter.level < last) {
-			const steps = stepsDown(this.timeFrame() * AVENUE_COST);
+			const steps = stepsDown(this.timeFrame() * (this.opts.rig ? 1 : AVENUE_COST));
 			if (!steps) break;
 			this.meter.level = Math.min(this.meter.level + steps, last);
 			this.applyQuality();

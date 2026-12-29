@@ -506,8 +506,10 @@ class Skin {
 		}
 		for (let i = first; i < this.weights.length; i++) {
 			const n = sums.get(key(i)) ?? [0, 1, 0];
-			const l = Math.hypot(...n) || 1;
-			this.normals.push(n[0] / l, n[1] / l, n[2] / l);
+			const l = Math.hypot(...n);
+			// Where cloth folds flat back on itself (the tips of a bow) its two sides cancel out.
+			if (l < 1e-9) this.normals.push(0, 1, 0);
+			else this.normals.push(n[0] / l, n[1] / l, n[2] / l);
 		}
 	}
 }

@@ -1,12 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { CityHeroScene } from '#lib/city/CityHeroScene.js';
-	import { coversViewport, heroScroll } from '#lib/city/heroCamera.js';
+	import type { HomeScene } from '#lib/home/HomeScene.js';
 	import { getLoadingTracker } from '#lib/loading.svelte.js';
 	import { cityMode } from '#lib/city/cityMode.svelte.js';
 
-	const PACKAGES_URL = '/city/hero_packages.json';
-	const PROPS_URL = '/city/hero_props.json';
 	/** The loading cover lifts when the city is ready, or after this long (ms), onto a picture of the opening view. */
 	const COVER_MAX_MS = 8000;
 	/** The city's share of the cover's bar, in steps. */
@@ -15,31 +12,24 @@
 	const CUE_GONE_PX = 12;
 
 	let canvas: HTMLCanvasElement | undefined = $state();
-	let below: HTMLElement | undefined = $state();
+	let track: HTMLDivElement | undefined = $state();
+	/** How far through the ride the camera has tilted down to the city (HomeScene.ts). */
+	let cityAt = 0;
 	let live = $state(false);
 	/** The live scene can't run here: a picture of the avenue by night stands in for it. */
 	let failed = $state(false);
 	const still = $derived(failed ? 'avenue' : cityMode.current);
 	const loading = getLoadingTracker();
 	let scrolled = $state(false);
-	let scene: CityHeroScene | undefined = $state.raw();
+	let scene: HomeScene | undefined = $state.raw();
 
 	$effect(() => scene?.setMode(cityMode.current));
 
-	/** The cue at the foot of the opening view: down to the avenue. */
+	/** The cue at the foot of the opening view: down to the city. */
 	function enter(): void {
-		if (!below) return;
+		if (!track) return;
 		const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-		const avenue = below.getBoundingClientRect().top + window.scrollY - window.innerHeight;
-		window.scrollTo({ top: avenue, behavior: calm ? 'auto' : 'smooth' });
-	}
-
-	function scrollState(): { progress: number; drop: number; covered: boolean } {
-		const h = window.innerHeight;
-		if (!below) return { progress: 0, drop: 0, covered: false };
-		const rect = below.getBoundingClientRect();
-		const { progress, drop } = heroScroll(window.scrollY, rect.top + window.scrollY, h);
-		return { progress, drop, covered: coversViewport(rect.top, rect.bottom, h) };
+		window.scrollTo({ top: cityAt * track.offsetHeight, behavior: calm ? 'auto' : 'smooth' });
 	}
 
 	onMount(() => {
@@ -48,14 +38,13 @@
 
 		const onScroll = (): void => {
 			if (window.scrollY > CUE_GONE_PX) scrolled = true;
-			if (!scene) return;
-			const { progress, drop, covered } = scrollState();
-			scene.setScroll(progress, drop);
-			scene.setPaused(covered);
+			if (!scene || !track) return;
+			const ride = track.offsetHeight;
+			const rest = document.documentElement.scrollHeight - window.innerHeight - ride;
+			scene.setProgress(window.scrollY / ride, rest > 0 ? (window.scrollY - ride) / rest : 0);
 		};
 		const onResize = (): void => {
-			// Without the scrollbar: a canvas wider than it is shown gets resampled, which softens every edge.
-			scene?.resize(document.documentElement.clientWidth, window.innerHeight);
+			scene?.resize();
 			onScroll();
 		};
 		window.addEventListener('scroll', onScroll, { passive: true });
@@ -76,27 +65,24 @@
 			report(1);
 		};
 
-		void import('#lib/city/CityHeroScene.js')
-			.then(async ({ CityHeroScene }) => {
+		void import('#lib/home/HomeScene.js')
+			.then(async ({ HomeScene, CITY_PROGRESS }) => {
 				if (disposed || !canvas) return;
 				// In development, ?load=stream or preload tries either way of loading, ?quality=0 to 5 holds a level.
 				const query = import.meta.env.DEV ? new URLSearchParams(location.search) : null;
 				const level = query?.get('quality');
-				scene = new CityHeroScene(canvas, {
-					quality: level ? Number(level) : undefined,
-					reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-					mobile: window.matchMedia('(pointer: coarse)').matches
-				});
-				if (import.meta.env.DEV) {
-					(window as unknown as { __cityHero?: CityHeroScene }).__cityHero = scene;
-				}
+				cityAt = CITY_PROGRESS;
+				const ride = new HomeScene(canvas, level ? Number(level) : undefined);
+				scene = ride;
+				if (import.meta.env.DEV) (window as unknown as { __home?: HomeScene }).__home = ride;
 				onResize();
 				const asked = query?.get('load');
-				await scene.load(PACKAGES_URL, PROPS_URL, {
+				await ride.load({
 					loading: asked === 'stream' || asked === 'preload' ? asked : undefined,
 					// The last step waits for the first picture.
 					onProgress: ({ fraction }) => report(fraction * (1 - 1 / COVER_STEPS))
 				});
+				await ride.warmUp();
 				if (disposed) return;
 				onResize();
 				live = true;
@@ -131,14 +117,13 @@
 			src="/city/still-{still}.webp"
 			alt={failed
 				? 'The avenue of Atlantis by night, from the plaza to the Lantern'
-				: 'The Atlantis plaza well, with “Welcome to Atlantis” across the water'}
+				: '“Welcome to Atlantis” in marble and gold, in the sky over the city'}
 		/>
 	</picture>
 </div>
 <h1 class="visually-hidden">Atlantis city</h1>
-<div class="track" class:still-only={failed}></div>
-<section class="below" class:night={live && cityMode.current === 'night'} bind:this={below}>
-	<div class="cut" aria-hidden="true"></div>
+<div class="track" class:still-only={failed} bind:this={track}></div>
+<section class="below">
 	<div class="copy">
 		<h2>The city on the sea</h2>
 		<p>
@@ -205,7 +190,7 @@
 	}
 
 	.track {
-		height: 400vh;
+		height: 500vh;
 	}
 
 	.track.still-only {
@@ -222,51 +207,25 @@
 		white-space: nowrap;
 	}
 
+	/* The camera is under water by now: the words float over it. */
 	.below {
-		--paving: #b8b9bf;
-		--joint: #8d8f97;
-		--stone: #6f6a62;
-		--sea-top: #12506f;
-		--sea: #0b2f48;
-		--text: #eeefb7;
-		--body: #e3ecf0;
-		position: relative;
-		min-height: 100vh;
-		background: linear-gradient(var(--sea-top), var(--sea) 60vh);
-		color: var(--body);
+		padding: 12vh 1rem 20vh;
+		color: #e3ecf0;
 		font-family: 'Ubuntu Sans Mono Variable', monospace;
-	}
-
-	.below.night {
-		--paving: #162a46;
-		--joint: #0e1a2e;
-		--stone: #262a33;
-		--sea-top: #0a2438;
-		--sea: #050f1c;
-		--text: #eeefb7;
-		--body: #cfd8e0;
-	}
-
-	.cut {
-		height: 2.25rem;
-		background: linear-gradient(
-			var(--paving) 0 0.5rem,
-			var(--joint) 0.5rem calc(0.5rem + 2px),
-			var(--stone) calc(0.5rem + 2px) 1.75rem,
-			color-mix(in srgb, var(--stone), var(--sea-top)) 1.75rem
-		);
 	}
 
 	.copy {
 		max-width: 38rem;
 		margin: 0 auto;
-		padding: 3rem 1rem 6rem;
+		padding: clamp(1.5rem, 5vw, 3rem);
+		border: 1px solid rgb(140 220 235 / 0.35);
+		background: rgb(6 28 46 / 0.82);
 		line-height: 1.7;
 	}
 
 	.copy h2 {
 		margin: 0 0 1.5rem;
-		color: var(--text);
+		color: #eeefb7;
 		font-family: 'Cinzel Decorative', cursive;
 		font-size: clamp(1.6rem, 5vw, 2.4rem);
 		letter-spacing: 1px;
@@ -281,7 +240,7 @@
 	.cue {
 		position: fixed;
 		left: 50%;
-		bottom: max(11vh, env(safe-area-inset-bottom));
+		bottom: max(2vh, env(safe-area-inset-bottom));
 		z-index: 1;
 		display: grid;
 		justify-items: center;

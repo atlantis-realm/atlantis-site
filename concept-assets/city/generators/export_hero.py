@@ -171,6 +171,9 @@ SKYWALK_BOX = ("SKYWALKS", (17.5, -1225.5), (22.0, -894.7))                    #
 TRAM = "AVENUE_tram"                     # kept apart as HERO_tram_* nodes: the page drives it
 FAR_WALL = "MAT_BK_FarWall"              # the far shells' walls (far_atlas.py), exported as NIGHT_FARBLOCKS with its two pictures
 NIGHT_FARBLOCKS = "NIGHT_FarBlocks"
+TREES_OUT = (("KIT_Plant_fruit", 14.0, -1197.9),)   # left out (species, x, y of the middle): this one hid the near house on the right
+WIDEST = 4.0                             # the widest window whose edges still show a whole city (32:9 with the browser's bars)
+TREE_OUT_NEAR = 1.5                      # m
 TREE_CARD_DIST = 100.0                   # m from the camera: further trees are flat cards, all in one mesh
 TREE_CARDS = "HERO_TreeCards"
 CARD_NORMAL = (0.0, -0.5, 0.87)          # cards are lit like a crown seen from the street, not like a wall
@@ -369,6 +372,19 @@ def cameras(scene, cam):
     return mats, samples
 
 
+def home_samples():
+    """The home page's camera as more cull samples [(None, pos, fwd, up)]: it looks up at the words in the sky, tilts down to the
+    city, walks to the well and dives in (updateCamera in src/lib/home/HomeScene.ts, whose numbers these are)."""
+    eye, start, rim = 1.83, 15.0, 4.25
+    way = [(start, 0.0, p) for p in (42, 34, 26, 18, 10, 2.5)] + [(out, 0.0, 2.5) for out in (11.0, 7.5, rim)] + [(rim, l, 2.5 - l) for l in (20, 40, 60, 80, 90)]
+    out = []
+    for d, lean, pitch in way:
+        l, p = math.radians(lean), math.radians(pitch)
+        pos = (well.CENTRE[0], well.CENTRE[1] - d + eye * math.sin(l), well.DECK + eye * math.cos(l))
+        out.append((None, pos, (0.0, math.cos(p), math.sin(p)), (0.0, -math.sin(p), math.cos(p))))
+    return out
+
+
 def base_vfov(cam_data):
     if cam_data.sensor_fit == "VERTICAL":
         return 2 * math.atan(cam_data.sensor_height / 2 / cam_data.lens)
@@ -550,7 +566,7 @@ def far_shells(insts):
 
 def collect(dg, view_layer):
     hidden = hidden_objects(view_layer)
-    geos, out = {}, []
+    geos, out, left_out = {}, [], set()
     for inst in dg.object_instances:
         obj = inst.object
         if obj.type != "MESH" or not len(obj.data.polygons):
@@ -580,14 +596,18 @@ def collect(dg, view_layer):
                       "well_ring" if name in WELL_RING_LIGHTS else None)
         wc = g.corners @ it.M[:3, :3].T + it.M[:3, 3]
         it.lo, it.hi = wc.min(0), wc.max(0)
-        out.append(it)
+        gone = [t for t in TREES_OUT if it.tree and it.species.startswith(t[0]) and math.hypot(*((it.lo + it.hi)[:2] / 2 - t[1:])) < TREE_OUT_NEAR]
+        left_out.update(gone)
+        if not gone: out.append(it)
+    if left_out != set(TREES_OUT):
+        raise RuntimeError(f"export_hero: no tree at {sorted(set(TREES_OUT) - left_out)} (TREES_OUT)")
     return out
 
 
 # ---------------------------------------------------------------- cull
-def make_frusta(samples, cam_data, vfov, sht):
+def make_frusta(samples, cam_data, vfov, sht, widest=()):
     return [hg.frustum_planes(pos, fwd, up, v, a, cam_data.clip_start, cam_data.clip_end, margin=CULL_MARGIN)
-            for (_, pos, fwd, up) in samples for (a, v) in hg.cull_aspects(vfov, sht)]
+            for (_, pos, fwd, up) in samples for (a, v) in [*hg.cull_aspects(vfov, sht), *((w, vfov) for w in widest)]]
 
 
 def in_view(lo, hi, frusta):
@@ -1898,6 +1918,11 @@ def run():
         frusta = make_frusta(samples, cam.data, vfov, sht)
         eyes = [Vector(samples[i][1]) for i in np.linspace(0, len(samples) - 1, OCCLUSION_SAMPLES).round().astype(int)]
         cams = np.array([s[1] for s in samples])
+        # what either page's camera sees stays in the model; people, robots and drones are placed for /city's alone
+        home = home_samples()
+        seen_frusta = make_frusta(samples + home, cam.data, vfov, sht, (WIDEST,))
+        seen_eyes = eyes + [Vector(home[i][1]) for i in (0, 8, 11)]
+        seen_cams = np.array([s[1] for s in samples + home])
         timing["setup"] = time.time() - t0
 
         insts, far_blocks = far_shells(collect(dg, view_layer))
@@ -1914,7 +1939,7 @@ def run():
         in_frustum = []
         for it in insts:
             rep(it, "instances")
-            if it.special or in_view(it.lo, it.hi, frusta):
+            if it.special or in_view(it.lo, it.hi, seen_frusta):
                 rep(it, "in_frustum")
                 in_frustum.append(it)
         timing["frustum"] = time.time() - t0
@@ -1925,14 +1950,14 @@ def run():
                 chunk(it, chunks)
         # single-chunk instances passed the frustum test above; split ones are tested per chunk
         chunks = [c for c in chunks if c.inst.special or c.inst.geo.ls.size == len(c.polys)
-                  or in_view(c.lo, c.hi, frusta)]
+                  or in_view(c.lo, c.hi, seen_frusta)]
         for i, c in enumerate(chunks):
             c.id = i
         occ = Occluders(chunks)
         timing["bvh"] = time.time() - t0
 
-        kept_chunks = [c for c in chunks if c.inst.special or visible_from(occ, eyes, c.lo, c.hi, c.id, c.inst.building)]
-        kept_trees = [it for it in in_frustum if it.tree and visible_from(occ, eyes, it.lo, it.hi, -1)]
+        kept_chunks = [c for c in chunks if c.inst.special or visible_from(occ, seen_eyes, c.lo, c.hi, c.id, c.inst.building)]
+        kept_trees = [it for it in in_frustum if it.tree and visible_from(occ, seen_eyes, it.lo, it.hi, -1)]
         for c in chunks:
             rep(c.inst, "chunks")
         for c in kept_chunks:
@@ -2025,7 +2050,7 @@ def run():
             if band in ("mid", "sky") or (it.building and band != "tram"):            # near linked buildings too: they are modelled all round
                 cent, pn = c.cent[polys], c.pn[polys]
                 front = np.zeros(len(polys), bool)
-                for p in cams:
+                for p in seen_cams:
                     front |= np.einsum("ij,ij->i", p - cent, pn) >= 0
                 backfaces += int((~front).sum())
                 polys = polys[front]
@@ -2414,7 +2439,7 @@ def run():
         stray = [ob.name for ob in objs if ob.type == "MESH" and ob.data.color_attributes.get(BASE_ATTR)]
         if stray:
             raise RuntimeError(f"export_hero: {BASE_ATTR} left on {stray[:5]}")
-        buried_eyes = [Vector(samples[i][1]) for i in np.linspace(0, len(samples) - 1, BURIED_EYES).round().astype(int)]
+        buried_eyes = [Vector(samples[i][1]) for i in np.linspace(0, len(samples) - 1, BURIED_EYES).round().astype(int)] + [Vector(h[1]) for h in home]
         buried = {ob.name: drop_buried(ob.data, black[ob.name], occ, buried_eyes) for ob in bake}
         print("export_hero: buried faces dropped", sum(buried.values()), "of", sum(map(len, black.values())), "black;",
               json.dumps(dict(sorted(buried.items(), key=lambda kv: -kv[1])[:8])), flush=True)

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
 	CityHeroScene,
 	type CityHeroMode,
+	type CityLoadOptions,
 	type CityRig,
 	type CityRigPose
 } from '#lib/city/CityHeroScene.js';
@@ -25,7 +26,15 @@ const STEP_BOB = 0.04;
 const FRAME_START_PITCH = THREE.MathUtils.degToRad(2.5);
 const FRAME_END_PITCH = THREE.MathUtils.degToRad(-59.6);
 
-const FLOOR_PITCH = THREE.MathUtils.degToRad(-45);
+/** The page opens looking up this far, at the words in the sky. */
+const SKY_PITCH = THREE.MathUtils.degToRad(42);
+/** How much of the view the words fill, across and up. */
+const WORDS_WIDE = 0.62;
+const WORDS_TALL = 0.54;
+/** How far above the middle they hang (of half the view's height), clear of what a page puts at its foot. */
+const WORDS_RAISED = 0.17;
+/** Up along the letters as the export lays them, over the horizon (radians). */
+const WORDS_LAID = Math.atan2(0.263, 0.965);
 const LANTERN_PITCH = FRAME_START_PITCH;
 const UPRIGHT_PITCH = 0;
 const PAN_END = 1;
@@ -34,6 +43,8 @@ const FALL_END = WALK_END + 1.25;
 const SINK_END = FALL_END + 1.25;
 const DIVE_END = SINK_END + 4;
 const CONTENT_TIME = SINK_END + 1;
+/** How far through the intro (0 to 1) the camera has tilted down to the city. */
+export const CITY_PROGRESS = PAN_END / CONTENT_TIME;
 const SCROLL_DAMPING = 6;
 
 const FALL_DRIFT = 0.5;
@@ -52,24 +63,40 @@ export class HomeScene implements CityRig {
 	private readonly waterScene = new THREE.Scene();
 	private water: WaterWorld | null = null;
 	private camera: THREE.PerspectiveCamera | null = null;
+	private readonly moved = new THREE.Matrix4();
+	private words: Words | null = null;
 	private mode: CityHeroMode = 'day';
 	private elapsed = 0;
 	private targetTime = 0;
 	private currentTime = 0;
 	private destroyed = false;
+	private timing = false;
 
-	constructor(canvas: HTMLCanvasElement) {
+	/** `quality`: hold this level (0 is full) instead of picking one. */
+	constructor(canvas: HTMLCanvasElement, quality?: number) {
 		this.canvas = canvas;
 		this.city = new CityHeroScene(canvas, {
 			reducedMotion: this.reducedMotion,
 			mobile: window.matchMedia('(pointer: coarse)').matches,
+			quality,
 			rig: this
 		});
 		this.resize();
 	}
 
-	async load(): Promise<void> {
-		await this.city.load(PACKAGES_URL, PROPS_URL);
+	/** The city itself, for tools in development. */
+	get scene(): CityHeroScene {
+		return this.city;
+	}
+
+	async load(opts: CityLoadOptions = {}): Promise<void> {
+		// The quality level is picked while loading, from the time a frame takes: over the city, not the empty sky.
+		this.timing = true;
+		try {
+			await this.city.load(PACKAGES_URL, PROPS_URL, opts);
+		} finally {
+			this.timing = false;
+		}
 		const props = this.city.props;
 		const root = this.city.root;
 		if (this.destroyed || !props || !root) return;
@@ -83,7 +110,7 @@ export class HomeScene implements CityRig {
 			exported.visible = false;
 		}
 		const text = root.getObjectByName(WELL_TEXT_NODE);
-		if (text) text.visible = false;
+		if (text) this.words = liftWords(text);
 		this.plazaHeight = this.city.getGround() ?? this.plazaHeight;
 
 		this.water = new WaterWorld(this.waterScene, {
@@ -123,7 +150,8 @@ export class HomeScene implements CityRig {
 			: THREE.MathUtils.damp(this.currentTime, this.targetTime, SCROLL_DAMPING, delta);
 		if (!this.reducedMotion) this.elapsed += delta;
 		this.camera = camera;
-		this.updateCamera(camera, this.currentTime);
+		this.updateCamera(camera, this.timing ? PAN_END : this.currentTime);
+		this.placeWords(camera);
 
 		const water = this.water;
 		if (water) {
@@ -173,7 +201,7 @@ export class HomeScene implements CityRig {
 		const lean = Math.min(along / EYE_HEIGHT, Math.PI / 2);
 		const dropped = Math.max(along - arc, 0);
 
-		const facePitch = THREE.MathUtils.lerp(FLOOR_PITCH, LANTERN_PITCH, pan) - lean;
+		const facePitch = THREE.MathUtils.lerp(SKY_PITCH, LANTERN_PITCH, pan) - lean;
 		camera.rotation.set(
 			facePitch + (UPRIGHT_PITCH - (LANTERN_PITCH - Math.PI / 2)) * rightUp,
 			0,
@@ -196,6 +224,28 @@ export class HomeScene implements CityRig {
 		);
 	}
 
+	/** Hang the words in the sky the page opens on, as near as fills the view: they fit an upright phone too. */
+	private placeWords(camera: THREE.PerspectiveCamera): void {
+		const words = this.words;
+		if (!words) return;
+		words.pivot.visible = this.currentTime < PAN_END;
+		if (!words.pivot.visible) return;
+		const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+		const away = Math.max(
+			words.width / 2 / (WORDS_WIDE * tan * camera.aspect),
+			words.height / 2 / (WORDS_TALL * tan)
+		);
+		const up = away * tan * WORDS_RAISED;
+		const [sin, cos] = [Math.sin(SKY_PITCH), Math.cos(SKY_PITCH)];
+		words.pivot.position.set(
+			this.wellCentre.x,
+			this.plazaHeight + EYE_HEIGHT + away * sin + up * cos,
+			this.wellCentre.z + START_DISTANCE - away * cos + up * sin
+		);
+		words.pivot.updateMatrixWorld();
+		this.city.moveLettering(this.moved.copy(words.pivot.matrixWorld).multiply(words.home));
+	}
+
 	destroy(): void {
 		if (this.destroyed) return;
 		this.destroyed = true;
@@ -203,6 +253,29 @@ export class HomeScene implements CityRig {
 		this.water?.dispose();
 		this.waterScene.clear();
 	}
+}
+
+/** The words, turned to face whoever looks up at them; `home` undoes where the export had their middle. */
+type Words = { pivot: THREE.Group; home: THREE.Matrix4; width: number; height: number };
+
+function liftWords(text: THREE.Object3D): Words | null {
+	if (!text.parent) return null;
+	const box = new THREE.Box3().setFromObject(text);
+	const centre = box.getCenter(new THREE.Vector3());
+	const size = box.getSize(new THREE.Vector3());
+	const pivot = new THREE.Group();
+	pivot.position.copy(centre);
+	text.parent.add(pivot);
+	pivot.updateMatrixWorld(true);
+	pivot.attach(text);
+	pivot.rotation.x = Math.PI / 2 + SKY_PITCH - WORDS_LAID;
+	text.traverse((o) => (o.castShadow = false));
+	return {
+		pivot,
+		home: new THREE.Matrix4().makeTranslation(centre.negate()),
+		width: size.x,
+		height: Math.hypot(size.y, size.z)
+	};
 }
 
 function heroFrameFor(pitch: number): number {
